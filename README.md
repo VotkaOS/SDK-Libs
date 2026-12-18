@@ -75,7 +75,7 @@ A plugin runs in kernel mode with no protection at all and has access to the who
 
 1. `./vkl-build.sh mylib.c`
 2. Fork the [VotkaOS/libs](https://github.com/VotkaOS/libs) repository; add `mylib/mylib.vkl` and `mylib/mylib.c` (the source is required for review) and add one row to the README table.
-3. Run `python3 tools/check_index.py` and open a Pull Request.
+3. In your fork run `python3 tools/check_index.py` (it is part of the libs repository) and open a Pull Request.
 
 Or host the `.vkl` file anywhere (for example GitHub Releases) and tell users: `vk install mylib -l https://.../mylib.vkl`
 
