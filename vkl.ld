@@ -2,7 +2,7 @@
 ENTRY(vkl_main)
 SECTIONS {
     . = 0x200000;
-    .vkhdr  : { *(.vkhdr) }
+    .vkhdr  : { KEEP(*(.vkhdr)) }
     .text   : { *(.text*) }
     .rodata : { *(.rodata*) }
     .data   : { *(.data*) }

@@ -46,7 +46,9 @@ def main():
     except (ValueError, OSError) as e:
         print(f"{path}: INVALID - {e}", file=sys.stderr); return 1
     if as_json: print(json.dumps(h))
-    else: print(f"{path}: OK  {h['name']} {h['version']}  needs VotkaOS >= {h['min_os']}  {h['size']} bytes  \"{h['desc']}\"")
+    else:
+        print(f"{path}: OK  {h['name']} {h['version']}  needs VotkaOS >= {h['min_os']}  {h['size']} bytes  \"{h['desc']}\"")
+        if "memory" in h: print(f"  budget: file {h['size']}/{MAXSIZE} bytes, RAM {h['memory']}/{MEM} bytes")
     return 0
 
 if __name__ == "__main__": sys.exit(main())

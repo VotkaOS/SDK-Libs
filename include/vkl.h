@@ -53,19 +53,25 @@ struct vkl_header {
 /* VKL_PLUGIN("name", VK_VER(1,0,0), VK_VER(0,4,1), "one line about it");
  * name: a-z 0-9 - _  (max 15)  = the command the user types.  min_os: oldest VotkaOS that can run it. */
 int vkl_main(const struct vk_api *vk, int argc, char **argv);
+#ifdef VKL_SIM   /* host simulator (tools/vkl-sim.sh): no binary header, runs on your PC */
+#define VKL_PLUGIN(NAME, VERSION, MIN_OS, DESC) const char vkl_sim_name[] = NAME; const char vkl_sim_desc[] = DESC
+#else
 #define VKL_PLUGIN(NAME, VERSION, MIN_OS, DESC)                                              \
     const struct vkl_header vkl_hdr __attribute__((section(".vkhdr"), used)) = {            \
         VKL_MAGIC, VKL_API, NAME, VERSION, MIN_OS, (u32)(unsigned long)&vkl_main, DESC, {0, 0, 0} }
+#endif
 
 /* ---- small helpers (a plugin has no libc) ---- */
 static inline int  vk_strlen(const char *s) { int n = 0; while (s[n]) n++; return n; }
 static inline int  vk_streq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
 static inline int  vk_atoi(const char *s) { int n = 0, neg = 0; if (*s == '-') { neg = 1; s++; } while (*s >= '0' && *s <= '9') n = n * 10 + *s++ - '0'; return neg ? -n : n; }
 
+#ifndef VKL_SIM
 /* gcc may turn loops and struct copies into calls to these, so a plugin must provide them */
 void *memcpy(void *d, const void *s, __SIZE_TYPE__ n) __attribute__((weak));
 void *memset(void *d, int c, __SIZE_TYPE__ n) __attribute__((weak));
 void *memcpy(void *d, const void *s, __SIZE_TYPE__ n) { u8 *a = d; const u8 *b = s; while (n--) *a++ = *b++; return d; }
 void *memset(void *d, int c, __SIZE_TYPE__ n) { u8 *a = d; while (n--) *a++ = c; return d; }
+#endif
 
 #endif
