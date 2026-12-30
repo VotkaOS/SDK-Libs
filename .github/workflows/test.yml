@@ -13,4 +13,4 @@ jobs:
           git checkout --detach FETCH_HEAD
       - run: sudo apt-get update -q && sudo apt-get install -y -q gcc-multilib
       - run: chmod +x vkl-build.sh tools/vkl-sim.sh tests/run.sh && tests/run.sh
-      - run: python3 vkl-build.py examples/paint.c -o paint.vkl
+      - run: python3 vkl-build.py examples/paint.c -o paint.vkl && python3 vkl-build.py --pack examples/files.c -o files.vkl

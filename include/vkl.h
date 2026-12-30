@@ -1,4 +1,4 @@
-/* vkl.h - SDK-Libs header for VotkaOS plugins (API 1 and API 2)
+/* vkl.h - SDK-Libs header for VotkaOS plugins (API 1, 2 and 3)
  *
  * A plugin is one C file that includes this header, declares itself with VKL_PLUGIN(...)
  * and defines  int vkl_main(const struct vk_api *vk, int argc, char **argv).
@@ -7,6 +7,8 @@
  *   API 1 (default)      VotkaOS 0.4.1 and newer: max 4096 bytes, 64 KB of memory
  *   #define VKL_API 2    before the include: VotkaOS 0.7.0 and newer: max 64 KB, 768 KB of memory,
  *                        network, folders, shell commands, graphics, mouse, sound
+ *   #define VKL_API 3    VotkaOS 0.8.0 and newer: max 128 KB, true color video (1024x768 and others),
+ *                        all the free memory, mouse wheel
  */
 #ifndef VKL_H
 #define VKL_H
@@ -45,6 +47,10 @@ struct vk_time { int year, mon, day, h, m, s; };
 struct vk_file { char name[32]; int size, isdir, mode; struct vk_time time; };
 struct vk_mouse { int x, y, buttons; };                /* 320x200; text cell = x / 4, y / 8; buttons: 1 left, 2 right, 4 middle */
 enum { VK_USER, VK_HOST, VK_CWD };                     /* for env() */
+#if VKL_API >= 3
+struct vk_video { int w, h, pitch; u32 *pixels; };     /* pitch: bytes per row; a pixel is 0x00RRGGBB */
+struct vk_pointer { int dx, dy, wheel, buttons; };     /* movement since the last call; wheel < 0 = up */
+#endif
 #define VK_RGB(r, g, b) ((u8)(((r) & 0xE0) | (((g) & 0xE0) >> 3) | ((b) >> 6)))    /* 0-255 each, default palette */
 #endif
 
@@ -94,6 +100,12 @@ struct vk_api {
     const u8 *(*font)(void);                                              /* 256 letters, 32 bytes each, first 16 used, 8 pixels wide */
     int  (*mouse)(struct vk_mouse *out);                                  /* 0 = no mouse; the first call switches it on */
     void (*beep)(int hz, int ms);                                         /* hz 0 = silence */
+#endif
+#if VKL_API >= 3
+    int  (*video)(struct vk_video *v);                                    /* set w and h first; 0 = card not supported; w = 0: back to text */
+    void *(*memory)(int *size);                                           /* free memory of the machine, for this run of the plugin */
+    int  (*pointer)(struct vk_pointer *p);                                /* raw mouse; 0 = no mouse */
+    int  (*sysmouse)(int on, int speed);                                  /* mouse in the shell: 1 on, 0 off, -1 ask; on | speed << 1, -1 = no mouse */
 #endif
 };
 

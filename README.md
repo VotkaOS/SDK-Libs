@@ -5,6 +5,7 @@ Tools for building **libraries (plugins)** for [VotkaOS](https://github.com/Votk
 - Write a plugin in plain C, build it with one command, test it on your own computer **without booting VotkaOS**.
 - Plugins can now be **several `.c` files**, can use a **mini C library** (`vkx.h`: `printf`, strings, memory, random numbers, screen helpers), and unused code costs **zero bytes**.
 - **New: API 2** (VotkaOS 0.7.0): internet, folders, shell commands, 256-color graphics, mouse and sound, plugins up to **64 KB** with **768 KB** of memory. The [text browser in libs](https://github.com/VotkaOS/libs#firefox) is built with it.
+- **New: API 3** (VotkaOS 0.8.0): true color video in 1024x768 and other sizes, all the free memory of the machine, mouse wheel, plugins up to **128 KB**, and `--pack` to make big ones smaller.
 - **API 1** stays the default: small plugins still run on VotkaOS 0.4.1 and newer, and old plugins keep working.
 
 > [فارسی ↓](#فارسی)
@@ -47,7 +48,7 @@ tools/vkl-sim.sh main.c util.c arg1        # several files: leading *.c are sour
 
 The simulator connects `print`/`putc`/`printn` to your terminal, `getkey`/`ask` to stdin (end of input = Ctrl+C), `fread`/`fwrite`/`fexists` to a folder (`VKL_HOME`, default `./vkl-home`; `~/x` is `VKL_HOME/x`; files are limited to 4095 bytes like on VotkaOS), and `cell()` to an 80x25 screen that is printed when the plugin ends. `pollkey()` always answers "no key".
 
-For API 2 the simulator uses the `curl` program for `http()`, your own shell for `run()`, and saves graphics as `sim-frame.ppm`. It has no mouse, sound or raw TCP.
+For API 2 the simulator uses the `curl` program for `http()`, your own shell for `run()`, and saves graphics as `sim-frame.ppm`. It has no mouse, sound or raw TCP. With API 3 the last video picture is saved as `sim-video.ppm`. The variable `VKL_KEYS` holds keys for `pollkey()`; `~` waits a second.
 
 The simulator **cannot** check the size and memory limits or kernel-mode crashes: always also run `./vkl-build.sh`, and test on VotkaOS before you publish.
 
@@ -128,6 +129,25 @@ If a plugin ends without cleaning up, VotkaOS switches graphics, mouse, sound an
 
 HTTPS is TLS 1.2 and **the certificate is not checked** yet: do not send secrets.
 
+## API 3: high resolution, lots of memory
+
+`#define VKL_API 3` and `VK_VER(0, 8, 0)`. Everything of API 2, and:
+
+| Function | What it does |
+| --- | --- |
+| `video(&v)` | Set `v.w` and `v.h`, get `v.pixels` (32 bits each, `0x00RRGGBB`) and `v.pitch` (bytes per row). 0 = this video card is not supported; `v.w = 0` goes back to text. Works with QEMU (`-vga std`), VirtualBox and VMware |
+| `memory(&size)` | The free memory of the machine, for this run of the plugin (about 56 MB of 64) |
+| `pointer(&p)` | Mouse movement since the last call, wheel and buttons |
+| `sysmouse(on, speed)` | The mouse of the shell, see [mouse](https://github.com/VotkaOS/libs#mouse) |
+
+```c
+struct vk_video v = { 1024, 768, 0, 0 };
+if (!vk->video(&v)) { vk->print("no such video mode\n"); return 1; }
+v.pixels[100 * (v.pitch / 4) + 50] = 0xFF0000;      // a red dot at x 50, y 100
+```
+
+**Big plugins:** `./vkl-build.sh --pack plugin.c` compresses the file; it unpacks itself when it starts. The [browser](https://github.com/VotkaOS/libs#firefox) goes from 171 to 95 KB this way.
+
 ## `vkx.h`: the optional mini library
 
 ```c
@@ -181,11 +201,11 @@ Those things need **changes in VotkaOS itself**, not in this SDK: add the functi
 
 ## Limits
 
-| | API 1 | API 2 |
-|---|---|---|
-| VotkaOS | 0.4.1 | 0.7.0, 8 MB of memory |
-| `.vkl` file | 4096 bytes | 64 KB (stored in 4 KB parts in `/lib`) |
-| Memory (code + data + bss) | 64 KB | 768 KB |
+| | API 1 | API 2 | API 3 |
+|---|---|---|---|
+| VotkaOS | 0.4.1 | 0.7.0, 8 MB of memory | 0.8.0, 8 MB of memory |
+| `.vkl` file | 4096 bytes | 64 KB (stored in 4 KB parts in `/lib`) | 128 KB |
+| Memory (code + data + bss) | 64 KB | 768 KB | 768 KB, and `memory()` |
 
 - No libc and no `malloc`: use `static` arrays or the `vkx_alloc` pool
 - `static` variables without an initial value are zeroed; nothing stays in memory between two runs (use `fwrite` to keep data)
@@ -215,7 +235,7 @@ Or host the `.vkl` file anywhere (for example GitHub Releases) and tell users: `
 - `tools/vkl-check.py FILE.vkl`: checks and prints the file header and limits
 - `tools/vkl-sim.sh`: runs a plugin on your computer (`tools/vkl-sim.c` is the simulator)
 - `tests/run.sh`: the SDK's own tests
-- `include/vkl.h`: the SDK header, `include/vkx.h`: the optional mini library, `vkl.ld`: the linker script (API 1 is loaded at `0x200000`, API 2 at `0x700000`)
+- `include/vkl.h`: the SDK header, `include/vkx.h`: the optional mini library, `vkl.ld`: the linker script (API 1 is loaded at `0x200000`, API 2 and 3 at `0x700000`)
 
 ---
 
@@ -234,6 +254,7 @@ Or host the `.vkl` file anywhere (for example GitHub Releases) and tell users: `
 - بعد از هر ساخت، یک خط `budget` می‌بینید که نشان می‌دهد چقدر از سقف ۴۰۹۶ بایت و ۶۴ کیلوبایت RAM را مصرف کرده‌اید.
 - مثال‌های جدید: `calc`، `guess`، `todo` و `multifile`، و تست‌های خودکار (`tests/run.sh`).
 - **API 2 (از VotkaOS 0.7.0):** اینترنت (HTTP و HTTPS و TCP)، پوشه‌ها، اجرای دستور شل، گرافیک ۲۵۶ رنگ، ماوس و صدا. پلاگین تا **۶۴ کیلوبایت** با **۷۶۸ کیلوبایت** حافظه. کافی است قبل از include بنویسید `#define VKL_API 2`.
+- **API 3 (از VotkaOS 0.8.0):** تصویر ۱۰۲۴×۷۶۸ با رنگ واقعی، همه‌ی حافظه‌ی آزاد سیستم، چرخ ماوس، پلاگین تا **۱۲۸ کیلوبایت** و گزینه‌ی `--pack` برای فشرده کردن.
 - **ویندوز بدون WSL:** `python vkl-build.py hi.c`
 - API 1 هنوز پیش‌فرض است و پلاگین‌های قدیمی بدون تغییر کار می‌کنند.
 

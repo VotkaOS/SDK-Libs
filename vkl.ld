@@ -1,4 +1,5 @@
-/* API 1 plugins are loaded at 0x200000 by VotkaOS, API 2 plugins at 0x700000; the first bytes are the header */
+/* API 1 plugins are loaded at 0x200000 by VotkaOS, API 2 and 3 plugins at 0x700000; the first bytes are the header.
+   A packed program runs at 0x720000, behind its packed file: vkl-build.py --pack puts that address in. */
 ENTRY(vkl_main)
 SECTIONS {
     . = DEFINED(vkl_api2_mark) ? 0x700000 : 0x200000;

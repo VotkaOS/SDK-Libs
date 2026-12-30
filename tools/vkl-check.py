@@ -7,7 +7,7 @@ Exit code 0 = valid, 1 = invalid.  Used by vkl-build.sh and by libs/tools/check_
 import struct, sys, json, re
 
 MAGIC = 0x314C4B56
-LIMITS = {1: (0x200000, 0x10000, 4096), 2: (0x700000, 0xC0000, 65536)}     # API: load address, memory, file size
+LIMITS = {1: (0x200000, 0x10000, 4096), 2: (0x700000, 0xC0000, 65536), 3: (0x700000, 0xC0000, 131072)}     # API: load address, memory, file size
 HDR = struct.Struct("<II16sIII48sI8s")          # 96 bytes
 
 def ver(v): return f"{v >> 16}.{(v >> 8) & 255}.{v & 255}"
@@ -24,7 +24,7 @@ def read_header(data):
     if len(data) > maxsize: raise ValueError(f"{len(data)} bytes: an API {api} plugin can be at most {maxsize} bytes")
     if not (base + HDR.size <= entry < base + len(data)): raise ValueError("entry point is outside the file")
     if api > 1 and end != base + len(data): raise ValueError("the size in the header is not the size of the file")
-    if api > 1 and min_os < 0x000700: raise ValueError("API 2 needs VK_VER(0, 7, 0) or newer as the minimum VotkaOS version")
+    if api > 1 and min_os < (0x000700, 0x000800)[api - 2]: raise ValueError(f"API {api} needs VK_VER(0, {api + 5}, 0) or newer as the minimum VotkaOS version")
     return dict(name=name, version=ver(version), min_os=ver(min_os), size=len(data), desc=desc, api=api)
 
 def elf_footprint(path, base):
