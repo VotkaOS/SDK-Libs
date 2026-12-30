@@ -5,7 +5,7 @@ fail=0; TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 ok()  { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
 
-echo "[build] real plugin builds (4096-byte / 64 KB limits are checked by vkl-check.py)"
+echo "[build] real plugin builds (size and memory limits are checked by vkl-check.py)"
 for f in examples/*.c; do sh vkl-build.sh "$f" -o "$TMP/$(basename "$f" .c).vkl" >/dev/null 2>&1 && ok "$f" || bad "$f"; done
 sh vkl-build.sh examples/multifile/main.c examples/multifile/squares.c -o "$TMP/squares.vkl" >/dev/null 2>&1 && ok "examples/multifile (2 files)" || bad "multifile"
 sh vkl-build.sh examples/hello.c "$TMP/old_style.vkl" >/dev/null 2>&1 && ok "old argument style: vkl-build.sh a.c out.vkl" || bad "old style"

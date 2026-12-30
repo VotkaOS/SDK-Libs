@@ -4,7 +4,8 @@ Tools for building **libraries (plugins)** for [VotkaOS](https://github.com/Votk
 
 - Write a plugin in plain C, build it with one command, test it on your own computer **without booting VotkaOS**.
 - Plugins can now be **several `.c` files**, can use a **mini C library** (`vkx.h`: `printf`, strings, memory, random numbers, screen helpers), and unused code costs **zero bytes**.
-- Still **API 1**: everything built with this SDK runs on the same VotkaOS versions as before.
+- **New: API 2** (VotkaOS 0.7.0): internet, folders, shell commands, 256-color graphics, mouse and sound, plugins up to **64 KB** with **768 KB** of memory. The [text browser in libs](https://github.com/VotkaOS/libs#firefox) is built with it.
+- **API 1** stays the default: small plugins still run on VotkaOS 0.4.1 and newer, and old plugins keep working.
 
 > [فارسی ↓](#فارسی)
 
@@ -12,7 +13,7 @@ Tools for building **libraries (plugins)** for [VotkaOS](https://github.com/Votk
 
 - `gcc` with 32-bit support (on Ubuntu/Debian: `sudo apt install gcc-multilib`), `ld`, `objcopy` and `python3`
 - To test on your computer (optional): any C compiler (`cc`)
-- Windows: use WSL
+- Windows, without WSL: Python and [MinGW-w64](https://winlibs.com), for example `winget install BrechtSanders.WinLibs.POSIX.UCRT`. Then use `python vkl-build.py` wherever this page says `./vkl-build.sh`.
 
 ## Build your first plugin
 
@@ -26,7 +27,7 @@ The output looks something like this:
 
 ```
 hi.vkl: OK  hi 1.0.0  needs VotkaOS >= 0.4.1  230 bytes  "what my plugin does"
-  budget: file 230/4096 bytes, RAM 230/65536 bytes
+  API 1 budget: file 230/4096 bytes, RAM 230/65536 bytes
 ```
 
 The `budget` line tells you how much of the two limits you have used.
@@ -46,7 +47,9 @@ tools/vkl-sim.sh main.c util.c arg1        # several files: leading *.c are sour
 
 The simulator connects `print`/`putc`/`printn` to your terminal, `getkey`/`ask` to stdin (end of input = Ctrl+C), `fread`/`fwrite`/`fexists` to a folder (`VKL_HOME`, default `./vkl-home`; `~/x` is `VKL_HOME/x`; files are limited to 4095 bytes like on VotkaOS), and `cell()` to an 80x25 screen that is printed when the plugin ends. `pollkey()` always answers "no key".
 
-The simulator **cannot** check the 4096-byte and 64 KB limits or kernel-mode crashes: always also run `./vkl-build.sh`, and test on VotkaOS before you publish.
+For API 2 the simulator uses the `curl` program for `http()`, your own shell for `run()`, and saves graphics as `sim-frame.ppm`. It has no mouse, sound or raw TCP.
+
+The simulator **cannot** check the size and memory limits or kernel-mode crashes: always also run `./vkl-build.sh`, and test on VotkaOS before you publish.
 
 Run the SDK's own tests with `tests/run.sh` (builds every example and checks them).
 
@@ -81,6 +84,49 @@ int vkl_main(const struct vk_api *vk, int argc, char **argv) {
 | `seconds()`, `sleep(n)`                         | Seconds since midnight, sleep                                                                                                |
 
 You also have `vk->api` and `vk->os` (the VotkaOS version, in `VK_VER` format), and the helpers `vk_strlen`, `vk_streq`, `vk_atoi` in `vkl.h`.
+
+## API 2: network, files, graphics and more
+
+Put `#define VKL_API 2` before the include and ask for VotkaOS 0.7.0:
+
+```c
+#define VKL_API 2
+#include "vkl.h"
+
+VKL_PLUGIN("fetch", VK_VER(1, 0, 0), VK_VER(0, 7, 0), "download and show a web address");
+
+static char page[200000];
+
+int vkl_main(const struct vk_api *vk, int argc, char **argv) {
+    static struct vk_http r;                       /* static: starts with zeros */
+    r.url = "https://example.com/";
+    r.out = page; r.max = sizeof page - 1;
+    r.flags = VKH_PARTIAL;                         /* cut a longer page instead of failing */
+    const char *e = vk->http(&r);                  /* 0 = worked, otherwise the error text */
+    if (e) { vk->print(e); return 1; }
+    page[r.len] = 0;
+    vk->print(page);
+    return 0;
+}
+```
+
+| Function | What it does |
+| --- | --- |
+| `http(&r)` | HTTP and HTTPS request: any method, own headers, a body, the answer's headers, progress and cancel. See `struct vk_http` in `vkl.h` |
+| `tcp_open(host, port)`, `tcp_send(p, n)`, `tcp_recv(p, max, ms)`, `tcp_close()` | One raw TCP connection (chat, IRC, your own protocol) |
+| `readdir(path, i, &f)`, `stat(path, &f)` | Entry number `i` of a folder; name, size, time and mode of a file |
+| `remove(p)`, `mkdir(p)`, `rename(a, b)`, `sync()` | Change files; `sync` saves to the disk at once |
+| `run(cmd, out, max)` | Runs a shell line and gives you its output (`out` 0: on the screen) |
+| `env(VK_USER / VK_HOST / VK_CWD)` | User name, computer name, current folder |
+| `ms()`, `wait(ms)`, `now(&t)`, `random()` | Time and random numbers (not for secret keys) |
+| `gotoxy(x, y)`, `getcell(x, y)` | Text cursor; read a character back from the screen |
+| `gfx(1)`, `present(pixels)`, `palette(...)`, `font()`, `gfx(0)` | 320x200 pixels, 256 colors (`VK_RGB(r, g, b)`), the system font |
+| `mouse(&m)` | Position and buttons; text cell = `x / 4`, `y / 8` |
+| `beep(hz, ms)` | PC speaker |
+
+If a plugin ends without cleaning up, VotkaOS switches graphics, mouse, sound and the connection off itself.
+
+HTTPS is TLS 1.2 and **the certificate is not checked** yet: do not send secrets.
 
 ## `vkx.h`: the optional mini library
 
@@ -119,19 +165,28 @@ Everything in `vkx.h` is `static inline`: **what you do not call is not in your 
 | `examples/guess.c`       | Input, colors, random numbers                                                  |
 | `examples/todo.c`        | Keeping data between runs, editing a file in place (`todo add/done/clear`)     |
 | `examples/multifile/`    | One plugin from two `.c` files                                                 |
+| `examples/fetch.c`       | API 2: download a web address                                                  |
+| `examples/files.c`       | API 2: a file manager with folders                                             |
+| `examples/paint.c`       | API 2: graphics, mouse and sound                                               |
 
 ## What you can build, and what you can not
 
 This SDK is a thin layer over the functions in `struct vk_api`. A plugin can do **anything that those functions allow, inside the limits below**: command-line tools, text games, small editors and viewers, calculators, converters, note/todo/data keepers, screen demos with `cell()`, and so on.
 
-It can **not** do things the kernel gives plugins no function for: networking, sound, mouse, listing directories, deleting files, multitasking, real graphics. And a plugin can not be linked by another plugin: a `.vkl` is a program (a command), not a shared library.
+With **API 2** also: web clients, chat programs, downloaders, file managers, 256-color games, drawing programs, music.
 
-Those things need **changes in VotkaOS itself**, not in this SDK: add the function to the kernel, add it to the end of `struct vk_api` in `vkl.h`, and raise `VKL_API` (and `API` in `tools/vkl-check.py`) so old VotkaOS versions refuse plugins that need it.
+It can **not** do things the kernel gives plugins no function for: multitasking (a plugin runs until it ends), Wi-Fi, sound other than the PC speaker, several connections at once. And a plugin can not be linked by another plugin: a `.vkl` is a program (a command), not a shared library.
+
+Those things need **changes in VotkaOS itself**, not in this SDK: add the function to the end of `struct vk_api` in the kernel (`src/shell/vk.c`, `src/shell/api.c`) and in `vkl.h`, and raise the API number so old VotkaOS versions refuse plugins that need it.
 
 ## Limits
 
-- A `.vkl` file is at most **4096 bytes** (a limit of the VotkaOS filesystem)
-- Memory (code + data + bss) is at most 64 KB
+| | API 1 | API 2 |
+|---|---|---|
+| VotkaOS | 0.4.1 | 0.7.0, 8 MB of memory |
+| `.vkl` file | 4096 bytes | 64 KB (stored in 4 KB parts in `/lib`) |
+| Memory (code + data + bss) | 64 KB | 768 KB |
+
 - No libc and no `malloc`: use `static` arrays or the `vkx_alloc` pool
 - `static` variables without an initial value are zeroed; nothing stays in memory between two runs (use `fwrite` to keep data)
 - A file written with `fwrite` is at most 4095 bytes
@@ -156,10 +211,11 @@ Or host the `.vkl` file anywhere (for example GitHub Releases) and tell users: `
 ## Tools
 
 - `vkl-build.sh`: builds one or more `.c` files into a `.vkl` and checks it
+- `vkl-build.py`: the same for Windows (and everywhere else)
 - `tools/vkl-check.py FILE.vkl`: checks and prints the file header and limits
 - `tools/vkl-sim.sh`: runs a plugin on your computer (`tools/vkl-sim.c` is the simulator)
 - `tests/run.sh`: the SDK's own tests
-- `include/vkl.h`: the SDK header, `include/vkx.h`: the optional mini library, `vkl.ld`: the linker script (loads at address `0x200000`)
+- `include/vkl.h`: the SDK header, `include/vkx.h`: the optional mini library, `vkl.ld`: the linker script (API 1 is loaded at `0x200000`, API 2 at `0x700000`)
 
 ---
 
@@ -177,12 +233,16 @@ Or host the `.vkl` file anywhere (for example GitHub Releases) and tell users: `
 - **شبیه‌ساز**: `tools/vkl-sim.sh hi.c` پلاگین را روی همین کامپیوتر اجرا می‌کند، بدون بوت کردن VotkaOS.
 - بعد از هر ساخت، یک خط `budget` می‌بینید که نشان می‌دهد چقدر از سقف ۴۰۹۶ بایت و ۶۴ کیلوبایت RAM را مصرف کرده‌اید.
 - مثال‌های جدید: `calc`، `guess`، `todo` و `multifile`، و تست‌های خودکار (`tests/run.sh`).
-- نسخه‌ی API هنوز ۱ است، پس همه‌چیز با VotkaOS و مخزن `libs` فعلی سازگار است.
+- **API 2 (از VotkaOS 0.7.0):** اینترنت (HTTP و HTTPS و TCP)، پوشه‌ها، اجرای دستور شل، گرافیک ۲۵۶ رنگ، ماوس و صدا. پلاگین تا **۶۴ کیلوبایت** با **۷۶۸ کیلوبایت** حافظه. کافی است قبل از include بنویسید `#define VKL_API 2`.
+- **ویندوز بدون WSL:** `python vkl-build.py hi.c`
+- API 1 هنوز پیش‌فرض است و پلاگین‌های قدیمی بدون تغییر کار می‌کنند.
 
 **چه چیزی می‌شود ساخت؟** هر چیزی که توابع `vk->` اجازه می‌دهند و در سقف‌ها جا می‌شود: ابزارهای خط فرمان، بازی‌های متنی، ماشین‌حساب، ویرایشگر و نمایشگر کوچک، نگه‌دارنده‌ی یادداشت و داده، نمایش روی صفحه با `cell()`.
 
-**چه چیزی نمی‌شود؟** چیزهایی که هسته به پلاگین تابعی برایشان نداده: شبکه، صدا، ماوس، لیست کردن پوشه، حذف فایل، چندوظیفه‌ای، گرافیک واقعی. همچنین یک `.vkl` برنامه است و پلاگین دیگری نمی‌تواند آن را مثل کتابخانه‌ی اشتراکی لینک کند. این قابلیت‌ها باید در خود هسته‌ی VotkaOS اضافه شوند، و بعد تابع به انتهای `struct vk_api` و عدد `VKL_API` بالا برده شود.
+با API 2 این‌ها هم ممکن است: مرورگر، چت، دانلودر، مدیر فایل، بازی گرافیکی، نقاشی و موسیقی. نمونه‌ها: `fetch`، `files`، `paint` و مرورگر داخل مخزن [libs](https://github.com/VotkaOS/libs).
 
-**سقف‌ها:** فایل `.vkl` حداکثر ۴۰۹۶ بایت، حافظه‌ی کل ۶۴ کیلوبایت، بدون libc و `malloc`، هر فایل داده حداکثر ۴۰۹۵ بایت.
+**چه چیزی نمی‌شود؟** چندوظیفه‌ای، وای‌فای، صدایی غیر از بلندگوی داخلی و چند اتصال هم‌زمان. گواهی HTTPS هم هنوز بررسی نمی‌شود، پس اطلاعات محرمانه نفرستید.
+
+**سقف‌ها:** API 1: فایل ۴۰۹۶ بایت و ۶۴ کیلوبایت حافظه. API 2: فایل ۶۴ کیلوبایت و ۷۶۸ کیلوبایت حافظه (سیستم با ۸ مگابایت رم). در هر دو: بدون libc و `malloc`، هر فایل داده حداکثر ۴۰۹۵ بایت.
 
 </div>

@@ -4,7 +4,9 @@
  * What it fakes:  print/putc/printn -> your terminal,  getkey/ask -> stdin (EOF = Ctrl+C),
  *                 files -> a folder (VKL_HOME, default ./vkl-home; "~/x" is VKL_HOME/x), files max 4095 bytes,
  *                 cell() -> a 80x25 screen that is printed when the plugin ends,  pollkey() -> always "no key".
- * What it can NOT check: the 4096-byte / 64 KB limits and kernel-mode crashes. Build with vkl-build.sh for that.
+ *                 API 2: http() uses the "curl" program, run() your own shell, graphics are saved as sim-frame.ppm,
+ *                 there is no mouse, no sound and no raw TCP.
+ * What it can NOT check: the size and memory limits and kernel-mode crashes. Build with vkl-build.sh for that.
  */
 #ifndef VKL_SIM
 #define VKL_SIM
@@ -15,6 +17,18 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <windows.h>
+#define mkdir(p, m) _mkdir(p)
+#define sleep(s) Sleep((s) * 1000)
+#define popen _popen
+#define pclose _pclose
+#define RD "rb"
+#else
+#define RD "r"
+#endif
 #include PLUGIN
 
 static char sim_screen[SCREEN_H][SCREEN_W];
@@ -74,10 +88,88 @@ static void sim_cell(int x, int y, char c, u8 attr) {
     sim_screen[y][x] = c; sim_screen_used = 1;
 }
 
+#if VKL_API >= 2
+static u32 sim_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u32)(t.tv_sec * 1000u + t.tv_nsec / 1000000); }
+static void sim_wait(int n) { u32 s = sim_ms(); fflush(stdout); while (n > 0 && sim_ms() - s < (u32)n) ; }
+/* only plain links go to the command line of curl */
+static const char *sim_http(struct vk_http *r) {
+    static char cmd[4096], buf[1 << 20]; int n = 0, he = 0;
+    if (strncmp(r->url, "http://", 7) && strncmp(r->url, "https://", 8)) return "only http:// and https:// links work";
+    for (const char *p = r->url; *p; p++) if (strchr("\"'`$\\ <>|^\n", *p)) return "bad link";
+    snprintf(cmd, sizeof cmd, "curl -s -i -m 30 %s -X %s \"%s\"", r->flags & VKH_NOFOLLOW ? "" : "-L", r->method ? r->method : "GET", r->url);
+    if (r->headers || r->body) fprintf(stderr, "[sim] http: headers and body are not sent by the simulator\n");
+    FILE *f = popen(cmd, RD); if (!f) return "curl did not start";
+    n = (int)fread(buf, 1, sizeof buf - 1, f); pclose(f); buf[n] = 0;
+    for (;;) {                                                     /* skip the headers of redirects */
+        char *e = strstr(buf + he, "\r\n\r\n");
+        if (strncmp(buf + he, "HTTP/", 5) || !e) break;
+        char *sp = strchr(buf + he, ' '); r->status = sp ? atoi(sp + 1) : 0;
+        if (r->head) snprintf(r->head, r->head_max, "%.*s", (int)(e + 4 - buf - he), buf + he);
+        he = (int)(e + 4 - buf);
+    }
+    if (!he) return "no answer from the server";
+    r->len = n - he; r->truncated = 0;
+    if (r->len > r->max) { if (!(r->flags & VKH_PARTIAL)) return "file too big"; r->len = r->max; r->truncated = 1; }
+    memcpy(r->out, buf + he, r->len);
+    return 0;
+}
+static const char *sim_tcp_open(const char *h, int p) { (void)h; (void)p; return "no raw TCP in the simulator"; }
+static const char *sim_tcp_send(const void *d, int n) { (void)d; (void)n; return "not connected"; }
+static int  sim_tcp_recv(void *b, int m, int w) { (void)b; (void)m; (void)w; return -1; }
+static void sim_none(void) { }
+static int  sim_stat(const char *path, struct vk_file *o) {
+    char f[512]; struct stat st; sim_path(path, f, sizeof f);
+    if (stat(f, &st)) return 0;
+    const char *b = strrchr(f, '/'); struct tm *t = localtime(&st.st_mtime);
+    snprintf(o->name, sizeof o->name, "%.31s", b ? b + 1 : f); o->isdir = S_ISDIR(st.st_mode) != 0; o->size = o->isdir ? 0 : (int)st.st_size; o->mode = st.st_mode & 0777;
+    o->time.year = t->tm_year + 1900; o->time.mon = t->tm_mon + 1; o->time.day = t->tm_mday; o->time.h = t->tm_hour; o->time.m = t->tm_min; o->time.s = t->tm_sec;
+    return 1;
+}
+static int sim_cmp(const void *a, const void *b) { return strcmp(a, b); }
+static int sim_readdir(const char *path, int i, struct vk_file *o) {
+    static char names[128][32]; char f[512]; int n = 0; sim_path(path, f, sizeof f);
+    DIR *d = opendir(f); if (!d) return 0;
+    for (struct dirent *e; (e = readdir(d)) && n < 128; ) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) snprintf(names[n++], 32, "%.31s", e->d_name);
+    closedir(d); qsort(names, n, 32, sim_cmp);
+    if (i < 0 || i >= n) return 0;
+    snprintf(f, sizeof f, "%.400s/%s", path, names[i]); return sim_stat(f, o);
+}
+static int sim_remove(const char *p) { char f[512]; sim_path(p, f, sizeof f); return remove(f) == 0 || rmdir(f) == 0 ? 0 : -1; }
+static int sim_mkdir(const char *p) { char f[512]; sim_path(p, f, sizeof f); return mkdir(f, 0755) ? -1 : 0; }
+static int sim_rename(const char *a, const char *b) { char f[512], g[512]; sim_path(a, f, sizeof f); sim_path(b, g, sizeof g); return rename(f, g) ? -1 : 0; }
+static int sim_run(const char *c, char *out, int max) {
+    fflush(stdout); if (!out) return system(c);
+    FILE *f = popen(c, RD); if (!f) return -1;
+    int n = (int)fread(out, 1, max - 1, f); out[n] = 0; return pclose(f);
+}
+static const char *sim_env(int w) { return w == VK_USER ? "user" : w == VK_HOST ? "sim" : w == VK_CWD ? "/" : ""; }
+static void sim_now(struct vk_time *o) { time_t x = time(0); struct tm *t = localtime(&x); o->year = t->tm_year + 1900; o->mon = t->tm_mon + 1; o->day = t->tm_mday; o->h = t->tm_hour; o->m = t->tm_min; o->s = t->tm_sec; }
+static u32  sim_random(void) { static int s; if (!s) { s = 1; srand((unsigned)time(0)); } return (u32)rand() << 16 ^ (u32)rand(); }
+static void sim_gotoxy(int x, int y) { (void)x; (void)y; }
+static int  sim_getcell(int x, int y) { return x < 0 || x >= SCREEN_W || y < 0 || y >= SCREEN_H ? 0 : (u8)sim_screen[y][x] | 0x0A00; }
+static int  sim_gfx(int on) { (void)on; return 1; }
+static void sim_present(const u8 *p) {
+    FILE *f = fopen("sim-frame.ppm", "wb"); if (!f) return;
+    fprintf(f, "P6 320 200 255\n");
+    for (int i = 0; i < 64000; i++) { putc((p[i] >> 5) * 36, f); putc((p[i] >> 2 & 7) * 36, f); putc((p[i] & 3) * 85, f); }
+    fclose(f);
+}
+static void sim_palette(int a, int n, const u8 *c) { (void)a; (void)n; (void)c; }
+static const u8 *sim_font(void) { static u8 f[8192]; return f; }
+static int  sim_mouse(struct vk_mouse *m) { (void)m; return 0; }
+static void sim_beep(int hz, int n) { (void)hz; sim_wait(n); }
+#endif
+
 int main(int argc, char **argv) {
     static const struct vk_api api = {
-        1, VK_VER(0, 4, 1), sim_print, sim_putc, sim_printn, sim_setcolor, sim_clear, sim_getkey, sim_pollkey,
-        sim_ask, sim_fread, sim_fwrite, sim_fexists, sim_seconds, sim_sleep, sim_cell };
+        VKL_API, VKL_API >= 2 ? VK_VER(0, 7, 0) : VK_VER(0, 4, 1), sim_print, sim_putc, sim_printn, sim_setcolor, sim_clear, sim_getkey, sim_pollkey,
+        sim_ask, sim_fread, sim_fwrite, sim_fexists, sim_seconds, sim_sleep, sim_cell,
+#if VKL_API >= 2
+        sim_http, sim_tcp_open, sim_tcp_send, sim_tcp_recv, sim_none, sim_readdir, sim_stat, sim_remove, sim_mkdir, sim_rename, sim_none,
+        sim_run, sim_env, sim_ms, sim_wait, sim_now, sim_random, sim_gotoxy, sim_getcell,
+        sim_gfx, sim_present, sim_palette, sim_font, sim_mouse, sim_beep
+#endif
+    };
     argv[0] = (char *)vkl_sim_name;
     int rc = vkl_main(&api, argc, argv);
     fflush(stdout);

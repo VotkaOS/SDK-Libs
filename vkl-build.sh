@@ -1,5 +1,6 @@
 #!/bin/sh
 # usage: ./vkl-build.sh plugin.c [more.c ...] [-o out.vkl]      (old style "./vkl-build.sh plugin.c out.vkl" works too)
+# Windows without WSL: use  python vkl-build.py  instead.
 # needs: gcc (with 32-bit support: gcc-multilib on Debian/Ubuntu), ld, objcopy, python3
 # Several .c files are linked into ONE plugin (the first file gives the default name). Code that is never
 # used is removed (--gc-sections), so big helper headers cost nothing until you call them.
@@ -29,5 +30,5 @@ for SRC in $SRCS; do
 done
 ld -m elf_i386 -T "$DIR/vkl.ld" --gc-sections --no-warn-rwx-segments $OBJS -o "$TMP/p.elf" 2>/dev/null || \
 ld -m elf_i386 -T "$DIR/vkl.ld" --gc-sections $OBJS -o "$TMP/p.elf"
-objcopy -O binary -j .vkhdr -j .text -j .rodata -j .data "$TMP/p.elf" "$OUT"
+objcopy -O binary -j .vkhdr -j .text -j .rodata -j .data -j .vkend "$TMP/p.elf" "$OUT"
 python3 "$DIR/tools/vkl-check.py" "$OUT" --elf "$TMP/p.elf"
